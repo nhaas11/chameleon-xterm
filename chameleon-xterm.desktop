@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Chameleon Xterm
+GenericName=SSH Terminal
+Comment=Your SSH servers in a list, with Konsole and saved passwords
+Exec=chameleon-xterm
+Icon=chameleon-xterm
+Terminal=false
+Categories=System;TerminalEmulator;Network;Qt;KDE;
+Keywords=chameleon;xterm;ssh;terminal;konsole;server;remote;sessions;
+StartupNotify=true
