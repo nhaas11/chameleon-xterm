@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "mainwindow.h"
+#include "linenumbers.h"
 
+#include <KActionCollection>
 #include <KParts/ReadOnlyPart>
 #include <KPluginFactory>
 #include <KPluginMetaData>
@@ -8,9 +10,12 @@
 #include <kde_terminal_interface.h>
 
 #include <QApplication>
+#include <QClipboard>
+#include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -18,8 +23,14 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMenuBar>
+#include <QMimeData>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QTabWidget>
@@ -35,6 +46,27 @@ QString readFile(const QString &path)
 {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
+QSettings settings()
+{
+    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                         + QStringLiteral("/chameleon-xterm/settings.conf"),
+                     QSettings::IniFormat);
+}
+
+// A Konsole action by name: the part's own, or its terminal's (copy, save output, …)
+QAction *partAction(KParts::ReadOnlyPart *part, const QString &name)
+{
+    if (QAction *action = part->actionCollection()->action(name)) {
+        return action;
+    }
+    for (KXMLGUIClient *client : part->childClients()) {
+        if (QAction *action = client->actionCollection()->action(name)) {
+            return action;
+        }
+    }
+    return nullptr;
 }
 }
 
@@ -102,7 +134,118 @@ MainWindow::MainWindow()
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
     splitter->setSizes({260, 840});
+    connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::updateActions);
+    createMenus();
     reload();
+}
+
+void MainWindow::createMenus()
+{
+    QMenu *file = menuBar()->addMenu(QStringLiteral("&File"));
+    QMenu *exportMenu = file->addMenu(QIcon::fromTheme(QStringLiteral("document-export")),
+                                      QStringLiteral("&Export Terminal Session"));
+    m_exportAll = exportMenu->addAction(QStringLiteral("&All…"), this, &MainWindow::exportAll);
+    m_exportAll->setToolTip(QStringLiteral("Save everything in this tab, including what has scrolled away"));
+    m_exportSelection = exportMenu->addAction(QStringLiteral("&Selected Text…"), this, &MainWindow::exportSelection);
+    m_exportSelection->setToolTip(QStringLiteral("Save the text you selected with the mouse"));
+    file->addSeparator();
+    QAction *quit = file->addAction(QIcon::fromTheme(QStringLiteral("application-exit")), QStringLiteral("&Quit"),
+                                    this, &QWidget::close);
+    quit->setShortcut(QKeySequence::Quit);
+
+    QMenu *settingsMenu = menuBar()->addMenu(QStringLiteral("&Settings"));
+    m_lineNumbers = settingsMenu->addAction(QStringLiteral("Show &Line Numbers"));
+    m_lineNumbers->setCheckable(true);
+    m_lineNumbers->setChecked(settings().value(QStringLiteral("lineNumbers"), false).toBool());
+    connect(m_lineNumbers, &QAction::toggled, this, &MainWindow::setLineNumbers);
+    updateActions();
+}
+
+KParts::ReadOnlyPart *MainWindow::currentPart() const
+{
+    QWidget *page = m_tabs->currentWidget();
+    if (!page || page == m_welcome) {
+        return nullptr;
+    }
+    return page->findChild<KParts::ReadOnlyPart *>(QString(), Qt::FindDirectChildrenOnly);
+}
+
+void MainWindow::updateActions()
+{
+    if (!m_exportAll) {
+        return;
+    }
+    const bool live = currentPart() != nullptr;
+    m_exportAll->setEnabled(live);
+    m_exportSelection->setEnabled(live);
+}
+
+void MainWindow::setLineNumbers(bool shown)
+{
+    QSettings config = settings();
+    config.setValue(QStringLiteral("lineNumbers"), shown);
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto *gutter = m_tabs->widget(i)->findChild<LineNumberGutter *>()) {
+            gutter->setVisible(shown);
+        }
+    }
+}
+
+void MainWindow::exportAll()
+{
+    // Konsole's own Save Output: the whole history, as plain text or HTML
+    KParts::ReadOnlyPart *part = currentPart();
+    QAction *save = part ? partAction(part, QStringLiteral("file_save_as")) : nullptr;
+    if (!save) {
+        QMessageBox::warning(this, windowTitle(), QStringLiteral("This terminal can't export its output."));
+        return;
+    }
+    save->trigger();
+}
+
+void MainWindow::exportSelection()
+{
+    KParts::ReadOnlyPart *part = currentPart();
+    QAction *copy = part ? partAction(part, QStringLiteral("edit_copy")) : nullptr;
+    if (!copy) {
+        return;
+    }
+    // Konsole hands out its selection through the clipboard: copy it, then put back what was there
+    QClipboard *clipboard = QApplication::clipboard();
+    auto *backup = new QMimeData();
+    if (const QMimeData *current = clipboard->mimeData()) {
+        for (const QString &format : current->formats()) {
+            backup->setData(format, current->data(format));
+        }
+    }
+    clipboard->clear();
+    copy->trigger();
+    const QString text = clipboard->text();
+    clipboard->setMimeData(backup);
+    if (text.isEmpty()) {
+        QMessageBox::information(this, windowTitle(),
+            QStringLiteral("Select some text in the terminal first: drag over it with the mouse."));
+        return;
+    }
+
+    const QString server = m_tabs->currentWidget()->property("server").toString();
+    QString base = server;
+    base.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]+")), QStringLiteral("-"));
+    const QString suggested = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/')
+        + base + QDateTime::currentDateTime().toString(QStringLiteral("-yyyy-MM-dd-HHmm")) + QStringLiteral(".txt");
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Export Selected Text"), suggested,
+                                                      QStringLiteral("Text files (*.txt);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    QSaveFile out(path);
+    QByteArray data = text.toUtf8();
+    if (!data.endsWith('\n')) {
+        data += '\n';
+    }
+    if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit()) {
+        QMessageBox::warning(this, windowTitle(), QStringLiteral("Couldn't save %1.").arg(path));
+    }
 }
 
 MainWindow::~MainWindow()
@@ -284,7 +427,14 @@ void MainWindow::connectTo(const Server &original, bool newTab)
     auto *page = new QWidget();
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(part->widget());
+    layout->setSpacing(0);
+    auto *row = new QHBoxLayout();
+    row->setSpacing(0);
+    auto *gutter = new LineNumberGutter(part->widget(), page);
+    gutter->setVisible(m_lineNumbers && m_lineNumbers->isChecked());
+    row->addWidget(gutter);
+    row->addWidget(part->widget(), 1);
+    layout->addLayout(row, 1);
     page->setProperty("server", title);
     part->setParent(page);   // the part is deleted with its tab
 
@@ -308,6 +458,10 @@ void MainWindow::connectTo(const Server &original, bool newTab)
             return;
         }
         m_tabs->setTabText(i, title + QStringLiteral(" (closed)"));
+        if (auto *gutter = guard->findChild<LineNumberGutter *>()) {
+            gutter->deleteLater();   // its terminal is gone
+        }
+        updateActions();
         auto *again = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")),
                                       QStringLiteral("Connection closed. Click to connect again."), guard);
         guard->layout()->addWidget(again);
@@ -327,6 +481,7 @@ void MainWindow::connectTo(const Server &original, bool newTab)
             }
         });
     });
+    updateActions();
     part->widget()->setFocus();
     terminal->startProgram(QStringLiteral("ssh"), args);
 }

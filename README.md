@@ -16,9 +16,14 @@ in the spirit of the session list in MobaXterm on Windows.
 - **Right-click a server:** connect (also in a new tab), edit, **Forget Saved Password**, remove.
 - If a server has no user name saved, the app asks for it once.
 - When a connection closes, the tab offers to connect again.
+- **Line numbers** next to the terminal, counting up as lines are added (scrollback included). Turn
+  them on or off in **Settings → Show Line Numbers**; the choice is remembered.
+- **File → Export Terminal Session:** **All…** saves everything in the tab, including what has
+  scrolled away, as plain text or HTML (Konsole's Save Output). **Selected Text…** saves the text you
+  selected with the mouse to a text file; your clipboard is left as it was.
 
 Servers you add are stored in `~/.config/chameleon-xterm/servers.json` (names and addresses only,
-never passwords). For servers you control, SSH keys are still better than passwords; KWallet can
+never passwords), settings in `~/.config/chameleon-xterm/settings.conf`. For servers you control, SSH keys are still better than passwords; KWallet can
 remember a key's passphrase the same way.
 
 ## Install
@@ -40,7 +45,7 @@ embedded from C++.
 sudo zypper install cmake gcc-c++ kf6-extra-cmake-modules kf6-kparts-devel kf6-kwallet-devel \
     kf6-kcoreaddons-devel qt6-widgets-devel
 cmake -S . -B build -DBUILD_TESTING=ON && cmake --build build
-build/bin/test-servers && build/bin/chameleon-xterm
+(cd build && ctest) && build/bin/chameleon-xterm
 ```
 
 Needs konsole-part and ksshaskpass6 at run time.

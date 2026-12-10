@@ -6,6 +6,7 @@
 #include <QMainWindow>
 #include <QPointer>
 
+class QAction;
 class QLabel;
 class QTabWidget;
 class QTreeWidget;
@@ -34,6 +35,12 @@ private:
     void forgetPassword(const Server &server);
     bool editDialog(Server &server, const QString &title);
     int mineIndex(const Server &server) const;
+    void createMenus();
+    KParts::ReadOnlyPart *currentPart() const;
+    void updateActions();
+    void setLineNumbers(bool shown);
+    void exportAll();
+    void exportSelection();
 
     QTreeWidget *m_tree = nullptr;
     QTabWidget *m_tabs = nullptr;
@@ -41,4 +48,7 @@ private:
     QList<Server> m_mine, m_sshConfig, m_konsole;
     QList<QPointer<KParts::ReadOnlyPart>> m_parts;   // the open Konsole tabs
     bool m_closing = false;
+    QAction *m_exportAll = nullptr;
+    QAction *m_exportSelection = nullptr;
+    QAction *m_lineNumbers = nullptr;
 };
