@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(chameleon-xterm VERSION 0.2 LANGUAGES CXX)
+project(chameleon-xterm VERSION 0.3 LANGUAGES CXX)
 
 set(QT_MIN_VERSION 6.5)
 set(KF_MIN_VERSION 6.0)

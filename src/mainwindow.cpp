@@ -30,6 +30,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
+#include <QShortcut>
 #include <QStandardPaths>
 #include <QSpinBox>
 #include <QSplitter>
@@ -399,8 +400,19 @@ void MainWindow::connectTo(const Server &original, bool newTab)
     const QString title = server.name;
     if (!newTab) {
         for (int i = 0; i < m_tabs->count(); ++i) {
-            if (m_tabs->widget(i) != m_welcome && m_tabs->widget(i)->property("server").toString() == title) {
+            QWidget *open = m_tabs->widget(i);
+            if (open != m_welcome && open->property("server").toString() == title) {
+                // Show its tab and put the keyboard there: in the terminal, or on "connect again" if it closed
                 m_tabs->setCurrentIndex(i);
+                QWidget *target = open->findChild<QPushButton *>(QStringLiteral("reconnect"));
+                if (!target) {
+                    for (const QPointer<KParts::ReadOnlyPart> &part : std::as_const(m_parts)) {
+                        if (part && part->widget() && open->isAncestorOf(part->widget())) {
+                            target = part->widget();
+                        }
+                    }
+                }
+                (target ? target : open)->setFocus();
                 return;
             }
         }
@@ -463,8 +475,16 @@ void MainWindow::connectTo(const Server &original, bool newTab)
         }
         updateActions();
         auto *again = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")),
-                                      QStringLiteral("Connection closed. Click to connect again."), guard);
+                                      QStringLiteral("Connection closed. Press R or click to connect again."), guard);
+        again->setObjectName(QStringLiteral("reconnect"));
         guard->layout()->addWidget(again);
+        if (m_tabs->currentWidget() == guard) {
+            again->setFocus();
+        }
+        // R reconnects while this closed tab has the keyboard (the terminal that took keys is gone)
+        auto *shortcut = new QShortcut(QKeySequence(Qt::Key_R), guard);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, again, &QPushButton::click);
         connect(again, &QPushButton::clicked, this, [this, guard, title] {
             const int j = m_tabs->indexOf(guard);
             for (const QList<Server> *list : {&m_mine, &m_sshConfig, &m_konsole}) {
