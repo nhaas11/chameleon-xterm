@@ -6,6 +6,6 @@ Comment=Your SSH servers in a list, with Konsole and saved passwords
 Exec=chameleon-xterm
 Icon=chameleon-xterm
 Terminal=false
-Categories=System;TerminalEmulator;Network;Qt;KDE;
+Categories=Qt;KDE;System;TerminalEmulator;
 Keywords=chameleon;xterm;ssh;terminal;konsole;server;remote;sessions;
 StartupNotify=true
